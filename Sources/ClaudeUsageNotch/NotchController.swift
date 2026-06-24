@@ -1,12 +1,38 @@
 import AppKit
 import SwiftUI
 
+/// Which statistic the notch is showing.
+enum StatsMode {
+    case subscription   // Claude.app plan quota (5h / weekly %) — via the cookie path
+    case codeTokens     // Claude Code local token usage — via the transcripts
+}
+
 /// View-model shared between the controller and the SwiftUI content.
 @MainActor
 final class NotchViewModel: ObservableObject {
     @Published var expanded = false
-    let store: UsageStore
-    init(store: UsageStore) { self.store = store }
+    @Published var mode: StatsMode = .subscription
+    let store: UsageStore             // subscription quota
+    let tokenStore: TokenUsageStore   // Claude Code tokens
+
+    init(store: UsageStore = UsageStore(), tokenStore: TokenUsageStore = TokenUsageStore()) {
+        self.store = store
+        self.tokenStore = tokenStore
+    }
+
+    /// Flip between the two stats modes and refresh whichever is now showing.
+    func toggleMode() {
+        mode = (mode == .subscription) ? .codeTokens : .subscription
+        refreshActive()
+    }
+
+    var activeIsRefreshing: Bool {
+        mode == .subscription ? store.isRefreshing : tokenStore.isRefreshing
+    }
+
+    func refreshActive() {
+        if mode == .subscription { store.refresh() } else { tokenStore.refresh() }
+    }
 }
 
 /// Owns the notch panel.
@@ -27,15 +53,15 @@ final class NotchController {
     private var collapseWorkItem: DispatchWorkItem?
 
     // Layout (logical points). Heights exclude the top inset, added per-screen.
-    private let pillWidth: CGFloat = 62
+    private let pillWidth: CGFloat = 110         // wide enough for "glm-5 120k"
     private let pillBandHeight: CGFloat = 22     // compact interactive band height (below the menu bar line is fine)
     private let cardWidth: CGFloat = 300
-    private let cardBodyHeight: CGFloat = 150
+    private let cardBodyHeight: CGFloat = 220     // room for the per-model picker list
     private let gapLeftOfNotch: CGFloat = 12
     private let hoverMargin: CGFloat = 6
 
     init() {
-        self.vm = NotchViewModel(store: UsageStore())
+        self.vm = NotchViewModel()
     }
 
     func start() {
@@ -64,6 +90,7 @@ final class NotchController {
 
         installMouseMonitors()
         vm.store.start()
+        vm.tokenStore.start()
     }
 
     // MARK: - Hover tracking
