@@ -53,10 +53,10 @@ final class NotchController {
     private var collapseWorkItem: DispatchWorkItem?
 
     // Layout (logical points). Heights exclude the top inset, added per-screen.
-    private let pillWidth: CGFloat = 110         // wide enough for "glm-5 120k"
+    private let pillWidth: CGFloat = 132         // fits "sonnet-4-6 9.9M" without sliding under the notch
     private let pillBandHeight: CGFloat = 22     // compact interactive band height (below the menu bar line is fine)
     private let cardWidth: CGFloat = 300
-    private let cardBodyHeight: CGFloat = 220     // room for the per-model picker list
+    private let cardBodyHeight: CGFloat = 250     // room for the window toggle + per-model picker list
     private let gapLeftOfNotch: CGFloat = 12
     private let hoverMargin: CGFloat = 6
 

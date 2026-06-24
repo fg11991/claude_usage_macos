@@ -14,6 +14,12 @@ enum ModelSelection: Equatable {
     case model(String)
 }
 
+/// Which time window the token view reports.
+enum TokenWindow: Equatable {
+    case today   // since local midnight
+    case block   // current rolling 5-hour block
+}
+
 /// A snapshot of local Claude Code token usage, read from the `~/.claude/projects`
 /// JSONL transcripts. This is the data source for "proxy mode": it works no matter
 /// what backend Claude Code talks to (Anthropic, a proxy like glm-5, an API key),
@@ -41,6 +47,13 @@ struct TokenSnapshot: Equatable {
         case .model(let m): return models.first { $0.model == m }?.todayTokens ?? 0
         }
     }
+
+    func tokens(for sel: ModelSelection, window: TokenWindow) -> Int {
+        switch window {
+        case .today: return todayTokens(for: sel)
+        case .block: return blockTokens(for: sel)
+        }
+    }
 }
 
 /// Holds the current token snapshot + which model is focused, refreshing from the
@@ -52,6 +65,7 @@ final class TokenUsageStore: ObservableObject {
     @Published private(set) var lastError: String?
     @Published private(set) var hasData = false
     @Published private(set) var selection: ModelSelection = .all
+    @Published private(set) var window: TokenWindow = .today
 
     private var userChoseModel = false
     private let reader = TokenUsageReader()
@@ -69,6 +83,11 @@ final class TokenUsageStore: ObservableObject {
     func select(_ sel: ModelSelection) {
         userChoseModel = true
         selection = sel
+    }
+
+    /// User picked the time window (today vs current 5-hour block).
+    func selectWindow(_ w: TokenWindow) {
+        window = w
     }
 
     func refresh() {

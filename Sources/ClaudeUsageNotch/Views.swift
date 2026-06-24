@@ -86,7 +86,8 @@ struct CompactPill: View {
         case .codeTokens:
             guard tokenStore.hasData, !tokenStore.snapshot.models.isEmpty else { return "··" }
             let sel = tokenStore.selection
-            return "\(selectionName(sel)) \(formatTokens(tokenStore.snapshot.todayTokens(for: sel)))"
+            let v = tokenStore.snapshot.tokens(for: sel, window: tokenStore.window)
+            return "\(selectionName(sel)) \(formatTokens(v))"
         }
     }
 
@@ -171,19 +172,43 @@ struct ExpandedCard: View {
     @ViewBuilder private var tokenBody: some View {
         let snap = tokenStore.snapshot
         let sel = tokenStore.selection
-        TokenRow(title: "\(selectionName(sel)) · 今日",
-                 value: tokenStore.hasData ? formatTokens(snap.todayTokens(for: sel)) : "··")
-        TokenRow(title: "5 小时块",
-                 value: tokenStore.hasData ? formatTokens(snap.blockTokens(for: sel)) : "··",
-                 resetAt: snap.blockResetAt)
+        let win = tokenStore.window
+
+        // Model name + the 今日 / 5 小时 picker (lives in the drop-down body, clear of the notch).
+        HStack {
+            Text(selectionName(sel))
+                .font(.system(size: 12))
+                .foregroundStyle(.white.opacity(0.85))
+                .lineLimit(1)
+            Spacer()
+            WindowToggle(window: win) { tokenStore.selectWindow($0) }
+        }
+
+        // Headline number for the chosen model + window.
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
+            Text(tokenStore.hasData ? formatTokens(snap.tokens(for: sel, window: win)) : "··")
+                .font(.system(size: 21, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(.white)
+            Text(win == .today ? "今日" : "5 小时块")
+                .font(.system(size: 10))
+                .foregroundStyle(.white.opacity(0.5))
+            Spacer()
+        }
+        if win == .block, let r = snap.blockResetAt {
+            Text("重置于 \(resetString(r))")
+                .font(.system(size: 10))
+                .foregroundStyle(.white.opacity(0.45))
+        }
 
         if !snap.models.isEmpty {
             Rectangle().fill(.white.opacity(0.1)).frame(height: 1).padding(.vertical, 1)
             VStack(spacing: 3) {
-                ModelPickRow(name: "全部", value: snap.totalToday,
+                ModelPickRow(name: "全部", value: win == .today ? snap.totalToday : snap.totalBlock,
                              isSelected: sel == .all) { tokenStore.select(.all) }
                 ForEach(snap.models.prefix(5), id: \.model) { m in
-                    ModelPickRow(name: shortModelName(m.model), value: m.todayTokens,
+                    ModelPickRow(name: shortModelName(m.model),
+                                 value: win == .today ? m.todayTokens : m.blockTokens,
                                  isSelected: sel == .model(m.model)) { tokenStore.select(.model(m.model)) }
                 }
             }
@@ -291,6 +316,36 @@ private struct ModelPickRow: View {
                     .foregroundStyle(isSelected ? .white : .white.opacity(0.7))
             }
             .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Small segmented control: 今日 vs 5 小时块.
+private struct WindowToggle: View {
+    let window: TokenWindow
+    let onSelect: (TokenWindow) -> Void
+
+    private let accent = Color(red: 0.45, green: 0.82, blue: 0.95)
+
+    var body: some View {
+        HStack(spacing: 2) {
+            seg("今日", .today)
+            seg("5 小时", .block)
+        }
+        .padding(2)
+        .background(Capsule().fill(.white.opacity(0.08)))
+    }
+
+    private func seg(_ title: String, _ w: TokenWindow) -> some View {
+        let on = window == w
+        return Button(action: { onSelect(w) }) {
+            Text(title)
+                .font(.system(size: 10, weight: on ? .semibold : .regular))
+                .foregroundStyle(on ? .black : .white.opacity(0.7))
+                .padding(.horizontal, 9)
+                .padding(.vertical, 2)
+                .background(Capsule().fill(on ? accent : .clear))
         }
         .buttonStyle(.plain)
     }

@@ -11,8 +11,8 @@ It has **two modes**, switched with a ⇄ button in the card:
    weekly %, from the same endpoint the Claude **desktop app** uses.
 2. **Claude Code tokens** — local **token** usage of the Claude Code CLI, read straight
    from `~/.claude/projects/**/*.jsonl` (no credentials, no network). Pick a **model**
-   in the card (e.g. `glm-5`, `opus-4-8`, or **all**) and the pill shows that model's
-   tokens, like `glm-5 116k`.
+   in the card (e.g. `glm-5`, `opus-4-8`, or **all**) and a **time window** (**today** or
+   the current **5-hour** block); the pill then shows that model's tokens, like `glm-5 116k`.
 
 Why two modes? The plan quota only exists if you're signed into a Claude subscription.
 Claude Code can also run against a proxy or an API key, where there is **no**
@@ -63,7 +63,8 @@ transcripts under `~/.claude/projects/`. This holds for proxy/API models too —
 2. Sums `input + output + cache_creation` tokens per **model**, also grouping them into
    rolling **5-hour blocks** (a new block starts past `start + 5h` or after a ≥5h gap —
    the same idea as `ccusage`).
-3. Lets you pick which model (or all) to watch; reports its today + current-block totals.
+3. Lets you pick which model (or all) and which window (today / current 5-hour block) to
+   watch; the pill and card update to that choice.
 
 This is keyed to the local logs, so it reflects whatever Claude Code actually ran — even
 against a third-party proxy or a direct API key, where no plan quota exists.
@@ -141,6 +142,8 @@ iconutil -c icns Resources/AppIcon.iconset -o Resources/AppIcon.icns
 - **Switch mode**: the ⇄ button toggles between subscription quota and Claude Code tokens.
 - **Pick a model** (token mode): tap a model in the card list (or **all**); the pill then
   shows that model, e.g. `glm-5 116k`.
+- **Pick a window** (token mode): the **今日 / 5 小时** toggle switches between today's
+  total and the current 5-hour block.
 - **Refresh**: the 🔄 button (or wait for the 60s auto-refresh).
 - **Quit**: the ✕ button.
 
@@ -184,7 +187,8 @@ scripts/generate_icon.swift           generates the app icon
    Claude **桌面端**用的同一个接口。
 2. **Claude Code token** —— Claude Code 命令行的本地 **token** 用量，直接读
    `~/.claude/projects/**/*.jsonl`（不需要任何密钥、不联网）。可以在卡片里**选模型**
-   （如 `glm-5`、`opus-4-8`，或**全部**），刘海上就显示该模型的 token，比如 `glm-5 116k`。
+   （如 `glm-5`、`opus-4-8`，或**全部**）以及**时间窗口**（**今日** 或当前 **5 小时**块），
+   刘海上就显示该模型对应的 token，比如 `glm-5 116k`。
 
 为什么要两种模式？只有登录了 Claude 订阅才有"套餐配额"。而 Claude Code 还可能走代理或
 自带 API key，这种情况下**根本没有订阅配额**——但它仍会把每条消息的 token 记在本地，所以
@@ -227,7 +231,7 @@ token 模式不管后端是什么都能用（思路和 `ccusage` 一样）。
 1. 扫描这些记录文件（只读近期可能相关的）。
 2. 按**模型**累加 `输入 + 输出 + cache_creation`，并按滚动的 **5 小时块**归集
    （超过 `起点+5h` 或间隔 ≥5h 就开新块——和 `ccusage` 思路一致）。
-3. 让你选看哪个模型（或全部），给出该模型的"今日"和"当前 5 小时块"总量。
+3. 让你选看哪个模型（或全部）以及哪个窗口（今日 / 当前 5 小时块），刘海和卡片都随选择更新。
 
 它只认本地记录，所以反映的就是 Claude Code 实际跑了什么——哪怕是第三方代理或自带 API key、
 压根没有套餐配额的情况。
@@ -299,6 +303,7 @@ iconutil -c icns Resources/AppIcon.iconset -o Resources/AppIcon.icns
 - **切换模式**：⇄ 按钮在 订阅配额 / Claude Code token 之间切换。
 - **选模型**（token 模式）：在卡片列表里点某个模型（或**全部**），药丸随即显示该模型，
   比如 `glm-5 116k`。
+- **选窗口**（token 模式）：用 **今日 / 5 小时** 切换条在"今日总量"和"当前 5 小时块"之间切换。
 - **刷新**：🔄 按钮（或等 60 秒自动刷新）。
 - **退出**：✕ 按钮。
 
