@@ -5,6 +5,7 @@ import SwiftUI
 enum StatsMode {
     case subscription   // Claude.app plan quota (5h / weekly %) — via the cookie path
     case codeTokens     // Claude Code local token usage — via the transcripts
+    case deepseek       // DeepSeek API cost & balance
 }
 
 /// View-model shared between the controller and the SwiftUI content.
@@ -12,26 +13,43 @@ enum StatsMode {
 final class NotchViewModel: ObservableObject {
     @Published var expanded = false
     @Published var mode: StatsMode = .subscription
+    @Published var pillWidth: CGFloat = 0  // measured by SwiftUI, used for hover rect
     let store: UsageStore             // subscription quota
     let tokenStore: TokenUsageStore   // Claude Code tokens
+    let deepseekStore: DeepSeekStore  // DeepSeek cost & balance
 
-    init(store: UsageStore = UsageStore(), tokenStore: TokenUsageStore = TokenUsageStore()) {
+    init(store: UsageStore = UsageStore(),
+         tokenStore: TokenUsageStore = TokenUsageStore(),
+         deepseekStore: DeepSeekStore = DeepSeekStore()) {
         self.store = store
         self.tokenStore = tokenStore
+        self.deepseekStore = deepseekStore
     }
 
-    /// Flip between the two stats modes and refresh whichever is now showing.
+    /// Cycle through the three stats modes and refresh whichever is now showing.
     func toggleMode() {
-        mode = (mode == .subscription) ? .codeTokens : .subscription
+        switch mode {
+        case .subscription: mode = .codeTokens
+        case .codeTokens:   mode = .deepseek
+        case .deepseek:     mode = .subscription
+        }
         refreshActive()
     }
 
     var activeIsRefreshing: Bool {
-        mode == .subscription ? store.isRefreshing : tokenStore.isRefreshing
+        switch mode {
+        case .subscription: return store.isRefreshing
+        case .codeTokens:   return tokenStore.isRefreshing
+        case .deepseek:     return deepseekStore.isRefreshing
+        }
     }
 
     func refreshActive() {
-        if mode == .subscription { store.refresh() } else { tokenStore.refresh() }
+        switch mode {
+        case .subscription: store.refresh()
+        case .codeTokens:   tokenStore.refresh()
+        case .deepseek:     deepseekStore.refresh()
+        }
     }
 }
 
@@ -53,11 +71,10 @@ final class NotchController {
     private var collapseWorkItem: DispatchWorkItem?
 
     // Layout (logical points). Heights exclude the top inset, added per-screen.
-    private let pillWidth: CGFloat = 132         // fits "sonnet-4-6 9.9M" without sliding under the notch
     private let pillBandHeight: CGFloat = 22     // compact interactive band height (below the menu bar line is fine)
     private let cardWidth: CGFloat = 300
     private let cardBodyHeight: CGFloat = 250     // room for the window toggle + per-model picker list
-    private let gapLeftOfNotch: CGFloat = 12
+    private let gapLeftOfNotch: CGFloat = 20      // fixed gap between content right edge and notch left edge
     private let hoverMargin: CGFloat = 6
 
     init() {
@@ -91,6 +108,7 @@ final class NotchController {
         installMouseMonitors()
         vm.store.start()
         vm.tokenStore.start()
+        vm.deepseekStore.start()
     }
 
     // MARK: - Hover tracking
@@ -155,32 +173,36 @@ final class NotchController {
         return screen.frame.minX + leftWing
     }
 
-    /// Window origin X: left-align everything just to the left of the notch.
-    private func originX(on screen: NSScreen) -> CGFloat {
-        let x = notchLeftX(on: screen) - gapLeftOfNotch - pillWidth
-        return max(screen.frame.minX + 4, x)
+    /// Fixed right edge of all content — stays gapLeftOfNotch pts left of the notch.
+    private func rightEdge(on screen: NSScreen) -> CGFloat {
+        return notchLeftX(on: screen) - gapLeftOfNotch
     }
 
+    /// Window spans from the screen left edge (or cardWidth worth) to rightEdge.
     private func windowRect(on screen: NSScreen) -> NSRect {
+        let right = rightEdge(on: screen)
         let height = screen.topInset + cardBodyHeight
-        let width = max(cardWidth, pillWidth)
-        let x = originX(on: screen)
+        let width = max(cardWidth, right - screen.frame.minX)
+        let x = right - width
         let y = screen.frame.maxY - height   // flush with the top
         return NSRect(x: x, y: y, width: width, height: height)
     }
 
-    /// Compact pill rect: the full menu-bar band, left of the notch.
+    /// Compact pill rect: right edge fixed, width measured from SwiftUI.
     private func pillRect(on screen: NSScreen) -> NSRect {
-        let x = originX(on: screen)
+        let right = rightEdge(on: screen)
+        let w = vm.pillWidth > 0 ? vm.pillWidth : 130
         let height = max(pillBandHeight, screen.topInset)
+        let x = right - w
         let y = screen.frame.maxY - height
-        return NSRect(x: x, y: y, width: pillWidth, height: height)
+        return NSRect(x: x, y: y, width: w, height: height)
     }
 
-    /// Expanded card rect: drops down from the top.
+    /// Expanded card rect: right edge fixed, cardWidth wide.
     private func cardRect(on screen: NSScreen) -> NSRect {
+        let right = rightEdge(on: screen)
         let height = screen.topInset + cardBodyHeight
-        let x = originX(on: screen)
+        let x = right - cardWidth
         let y = screen.frame.maxY - height
         return NSRect(x: x, y: y, width: cardWidth, height: height)
     }

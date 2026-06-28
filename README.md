@@ -5,7 +5,7 @@
 A tiny macOS menu-bar/notch app that shows your **Claude usage** right in the MacBook
 notch — so you don't have to open Settings → Usage every time.
 
-It has **two modes**, switched with a ⇄ button in the card:
+It has **three modes**, switched with a ⇄ button in the card:
 
 1. **Subscription quota** (default) — your Claude **plan** usage: 5-hour session % +
    weekly %, from the same endpoint the Claude **desktop app** uses.
@@ -13,20 +13,29 @@ It has **two modes**, switched with a ⇄ button in the card:
    from `~/.claude/projects/**/*.jsonl` (no credentials, no network). Pick a **model**
    in the card (e.g. `glm-5`, `opus-4-8`, or **all**) and a **time window** (**today** or
    the current **5-hour** block); the pill then shows that model's tokens, like `glm-5 116k`.
+3. **DeepSeek** — your DeepSeek API **balance** (live, in RMB) and per-model **token
+   usage** from local transcripts. The pill defaults to showing your current balance
+   (`deepseek ¥46.43`); you can toggle it to show token counts instead. Balance comes
+   from `GET /user/balance`, tokens are scanned from `~/.claude/projects/**/*.jsonl`
+   (filtered to DeepSeek models: `deepseek-v4-pro`, etc.). No pricing/currency
+   computation — just the real balance from DeepSeek's API and raw token counts.
 
-Why two modes? The plan quota only exists if you're signed into a Claude subscription.
+Why three modes? The plan quota only exists if you're signed into a Claude subscription.
 Claude Code can also run against a proxy or an API key, where there is **no**
 subscription quota — but it still logs every message's token count locally, so the
-token mode works regardless of backend (similar to the `ccusage` tool).
+token mode works regardless of backend (similar to the `ccusage` tool). The DeepSeek
+mode is for users who run DeepSeek models through Claude Code and want to keep an
+eye on their API balance without opening platform.deepseek.com.
 
 - **Compact**: a small pill to the left of the notch shows the current mode's headline
-  number (`74%` in quota mode, `glm-5 116k` in token mode).
+  number (`74%` in quota mode, `glm-5 116k` in token mode, `deepseek ¥46.43` in DeepSeek mode).
 - **Hover**: it expands into a card with the details, a **⇄ mode toggle**, a **refresh**
   button, and a **✕ quit** button.
 - **Move away**: it collapses back to the pill.
 
 Data is live (auto-refresh every 60s). Quota mode reuses the desktop app's session;
-token mode just re-reads the local transcripts.
+token mode just re-reads the local transcripts; DeepSeek mode calls the balance API
+and scans local transcripts for DeepSeek model entries.
 
 ## Requirements
 
@@ -72,6 +81,43 @@ against a third-party proxy or a direct API key, where no plan quota exists.
 > Note: Claude Code's `~/.claude/telemetry/1p_failed_events.*.json` files are just
 > failed-to-upload internal events — they carry **no** token or cost data, so they
 > aren't used.
+
+### DeepSeek mode
+
+No official usage/cost API exists (the `/v1/usage` endpoint is not publicly
+available), so this mode takes a dual approach:
+
+1. **Balance**: calls `GET https://api.deepseek.com/user/balance` with your API
+   key — the same data shown on platform.deepseek.com. Displayed in RMB (¥).
+2. **Token usage**: scans `~/.claude/projects/**/*.jsonl` for assistant messages
+   whose model name contains "deepseek" (e.g. `deepseek-v4-pro`). Per-model token
+   counts are shown with model selection and today/5h toggle, exactly like the
+   Claude Code token mode.
+
+The pill defaults to showing your balance. Use the **余额/用量** toggle in the
+card to switch between balance and token display.
+
+#### Configuring the API key
+
+DeepSeek mode needs your [DeepSeek API key](https://platform.deepseek.com/api_keys).
+Create `~/.deepseek/config.json`:
+
+```json
+{"api_key":"sk-your-key-here"}
+```
+
+Set permissions so only you can read it:
+
+```bash
+chmod 600 ~/.deepseek/config.json
+```
+
+If the file is missing, the app falls back to the `DEEPSEEK_API_KEY` environment
+variable.  Without a key the balance section will show zero, but token usage from
+local transcripts still works.
+
+> The config file lives in your home directory, **outside** this repository.
+> Your API key will never be committed.
 
 ### Why are the token counts so large?
 
@@ -139,11 +185,13 @@ iconutil -c icns Resources/AppIcon.iconset -o Resources/AppIcon.icns
 
 - **Open**: double-click `ClaudeUsageNotch.app`. It starts in **subscription quota** mode.
 - **See details**: hover the pill.
-- **Switch mode**: the ⇄ button toggles between subscription quota and Claude Code tokens.
-- **Pick a model** (token mode): tap a model in the card list (or **all**); the pill then
-  shows that model, e.g. `glm-5 116k`.
-- **Pick a window** (token mode): the **今日 / 5 小时** toggle switches between today's
+- **Switch mode**: the ⇄ button cycles through subscription quota → Claude Code tokens → DeepSeek.
+- **Pick a model** (token / DeepSeek mode): tap a model in the card list (or **all**); the pill then
+  shows that model, e.g. `glm-5 116k` or `deepseek-v4-pro 204k`.
+- **Pick a window** (token / DeepSeek mode): the **今日 / 5 小时** toggle switches between today's
   total and the current 5-hour block.
+- **Toggle pill display** (DeepSeek mode): use the **余额 / 用量** switch to show balance or
+  token counts in the pill.
 - **Refresh**: the 🔄 button (or wait for the 60s auto-refresh).
 - **Quit**: the ✕ button.
 
@@ -154,12 +202,13 @@ Package.swift                         SwiftPM manifest (no external deps)
 Sources/ClaudeUsageNotch/
   main.swift / AppDelegate.swift      app entry (LSUIElement background agent)
   NotchController.swift               the notch NSPanel + hover handling + mode state
-  Views.swift                         SwiftUI pill + expanded card (both modes)
+  Views.swift                         SwiftUI pill + expanded card (all three modes)
   NotchGeometry.swift                 notch size / position helpers
   UsageStore.swift                    subscription state + 60s auto-refresh
   UsageProvider.swift                 org discovery + usage fetch + session cache
   CookieStore.swift                   reads & decrypts the Claude session cookie
   TokenUsageStore.swift               Claude Code token mode (reads ~/.claude transcripts)
+  DeepSeekStore.swift                 DeepSeek mode (balance API + transcript token scan)
   Log.swift                           ~/Library/Logs/ClaudeUsageNotch.log
 Resources/Info.plist, AppIcon.icns
 scripts/build_app.sh                  assembles the .app bundle
@@ -181,7 +230,7 @@ scripts/generate_icon.swift           generates the app icon
 一个极小的 macOS 菜单栏/刘海屏小工具，把你的 **Claude 用量**直接显示在 MacBook 刘海旁边
 ——不用每次都点开 设置 → Usage。
 
-它有**两种模式**，用卡片里的 ⇄ 按钮切换：
+它有**三种模式**，用卡片里的 ⇄ 按钮切换：
 
 1. **订阅配额**（默认）—— 你的 Claude **套餐**用量：5 小时会话 % + 本周 %，数据来自
    Claude **桌面端**用的同一个接口。
@@ -189,16 +238,24 @@ scripts/generate_icon.swift           generates the app icon
    `~/.claude/projects/**/*.jsonl`（不需要任何密钥、不联网）。可以在卡片里**选模型**
    （如 `glm-5`、`opus-4-8`，或**全部**）以及**时间窗口**（**今日** 或当前 **5 小时**块），
    刘海上就显示该模型对应的 token，比如 `glm-5 116k`。
+3. **DeepSeek** —— DeepSeek API **余额**（实时人民币）和按模型的 **token 用量**。
+   刘海默认显示余额（`deepseek ¥46.43`），可切换为显示 token 数。余额来自
+   `GET /user/balance` 接口，token 从 `~/.claude/projects/**/*.jsonl` 扫描
+   （筛选含 "deepseek" 的模型，如 `deepseek-v4-pro`）。不自己做金额换算——
+   只展示 DeepSeek API 返回的真实余额和本地原始 token 数。
 
-为什么要两种模式？只有登录了 Claude 订阅才有"套餐配额"。而 Claude Code 还可能走代理或
+为什么要三种模式？只有登录了 Claude 订阅才有"套餐配额"。而 Claude Code 还可能走代理或
 自带 API key，这种情况下**根本没有订阅配额**——但它仍会把每条消息的 token 记在本地，所以
-token 模式不管后端是什么都能用（思路和 `ccusage` 一样）。
+token 模式不管后端是什么都能用（思路和 `ccusage` 一样）。DeepSeek 模式面向通过
+Claude Code 使用 DeepSeek 模型的用户，不用每次都打开 platform.deepseek.com 看余额。
 
-- **常态**：刘海左侧一个小药丸，显示当前模式的主数字（配额模式 `74%`，token 模式 `glm-5 116k`）。
+- **常态**：刘海左侧一个小药丸，显示当前模式的主数字（配额模式 `74%`，token 模式
+  `glm-5 116k`，DeepSeek 模式 `deepseek ¥46.43`）。
 - **悬停**：展开成卡片，含详情、**⇄ 模式切换**、**刷新**、**✕ 退出**。
 - **移开**：收回成药丸。
 
-数据是实时的（每 60 秒自动刷新）。配额模式复用桌面端登录态；token 模式只是重新读本地记录。
+数据是实时的（每 60 秒自动刷新）。配额模式复用桌面端登录态；token 模式只是重新读本地记录；
+DeepSeek 模式调用余额 API + 扫描本地 transcript 中 DeepSeek 模型的记录。
 
 ## 环境要求
 
@@ -238,6 +295,37 @@ token 模式不管后端是什么都能用（思路和 `ccusage` 一样）。
 
 > 注：Claude Code 的 `~/.claude/telemetry/1p_failed_events.*.json` 只是上传失败的内部事件，
 > **不含**任何 token 或费用数据，因此没有使用它。
+
+### DeepSeek 模式
+
+DeepSeek 官方没有公开的用量/消费 API（`/v1/usage` 端点不存在），因此本模式采用双数据源：
+
+1. **余额**：调用 `GET https://api.deepseek.com/user/balance`（需要 API key），
+   展示和 platform.deepseek.com 一致的余额数据（人民币）。
+2. **Token 用量**：扫描 `~/.claude/projects/**/*.jsonl`，筛选模型名包含 "deepseek"
+   的 assistant 消息（如 `deepseek-v4-pro`），按模型汇总 token 数。支持模型选择
+   和今日/5 小时窗口切换，体验和 Claude Code token 模式一致。
+
+刘海默认显示余额。在卡片中使用 **余额 / 用量** 切换来改变刘海显示内容。
+
+#### 配置 API Key
+
+DeepSeek 模式需要 [DeepSeek API key](https://platform.deepseek.com/api_keys)。
+创建 `~/.deepseek/config.json`：
+
+```json
+{"api_key":"sk-你的密钥"}
+```
+
+设置权限：
+
+```bash
+chmod 600 ~/.deepseek/config.json
+```
+
+配置文件在用户主目录下，**不在本仓库内**，API key 不会被提交。如果文件不存在，
+会回退到 `DEEPSEEK_API_KEY` 环境变量。没有 key 时余额显示为 0，但本地 token
+统计仍可正常使用。
 
 ### 为什么 token 数看起来这么多？
 
@@ -300,10 +388,12 @@ iconutil -c icns Resources/AppIcon.iconset -o Resources/AppIcon.icns
 
 - **打开**：双击 `ClaudeUsageNotch.app`，默认进入**订阅配额**模式。
 - **看详情**：鼠标悬停到药丸上。
-- **切换模式**：⇄ 按钮在 订阅配额 / Claude Code token 之间切换。
-- **选模型**（token 模式）：在卡片列表里点某个模型（或**全部**），药丸随即显示该模型，
-  比如 `glm-5 116k`。
-- **选窗口**（token 模式）：用 **今日 / 5 小时** 切换条在"今日总量"和"当前 5 小时块"之间切换。
+- **切换模式**：⇄ 按钮在 订阅配额 / Claude Code token / DeepSeek 之间循环切换。
+- **选模型**（token / DeepSeek 模式）：在卡片列表里点某个模型（或**全部**），药丸随即显示该
+  模型，比如 `glm-5 116k` 或 `deepseek-v4-pro 204k`。
+- **选窗口**（token / DeepSeek 模式）：用 **今日 / 5 小时** 切换条在"今日总量"和
+  "当前 5 小时块"之间切换。
+- **切换刘海显示**（DeepSeek 模式）：用 **余额 / 用量** 切换刘海显示余额还是 token 数。
 - **刷新**：🔄 按钮（或等 60 秒自动刷新）。
 - **退出**：✕ 按钮。
 
@@ -320,6 +410,7 @@ Sources/ClaudeUsageNotch/
   UsageProvider.swift                 org 发现 + 用量拉取 + 会话缓存
   CookieStore.swift                   读取并解密 Claude 会话 cookie
   TokenUsageStore.swift               Claude Code token 模式（读 ~/.claude 记录）
+  DeepSeekStore.swift                 DeepSeek 模式（余额 API + transcript token 扫描）
   Log.swift                           ~/Library/Logs/ClaudeUsageNotch.log
 Resources/Info.plist, AppIcon.icns
 scripts/build_app.sh                  打包 .app

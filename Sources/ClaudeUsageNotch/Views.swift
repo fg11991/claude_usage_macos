@@ -1,6 +1,15 @@
 import SwiftUI
 import AppKit
 
+// MARK: - Preference key for pill width measurement
+
+struct PillWidthKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
+    }
+}
+
 // MARK: - Notch shape (square top, rounded bottom — visually extends the notch)
 
 struct NotchShape: Shape {
@@ -28,7 +37,7 @@ struct NotchRootView: View {
     let topInset: CGFloat
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
+        ZStack(alignment: .topTrailing) {
             if vm.expanded {
                 ExpandedCard(vm: vm, topInset: topInset)
                     .transition(.opacity)
@@ -37,8 +46,13 @@ struct NotchRootView: View {
                     .transition(.opacity)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
         .ignoresSafeArea()
+        .onPreferenceChange(PillWidthKey.self) { width in
+            DispatchQueue.main.async {
+                vm.pillWidth = width
+            }
+        }
     }
 }
 
@@ -48,12 +62,14 @@ struct CompactPill: View {
     @ObservedObject var vm: NotchViewModel
     @ObservedObject var store: UsageStore
     @ObservedObject var tokenStore: TokenUsageStore
+    @ObservedObject var deepseekStore: DeepSeekStore
     let topInset: CGFloat
 
     init(vm: NotchViewModel, topInset: CGFloat) {
         self.vm = vm
         self.store = vm.store
         self.tokenStore = vm.tokenStore
+        self.deepseekStore = vm.deepseekStore
         self.topInset = topInset
     }
 
@@ -70,13 +86,17 @@ struct CompactPill: View {
         .padding(.vertical, 2)
         .background(Capsule().fill(.black.opacity(0.45)))
         .frame(height: topInset, alignment: .center)
-        .padding(.leading, 2)
+        .background(GeometryReader { geo in
+            Color.clear.preference(key: PillWidthKey.self, value: geo.size.width)
+        })
     }
 
     private var icon: String {
-        vm.mode == .subscription
-            ? "gauge.with.dots.needle.33percent"
-            : "chevron.left.forwardslash.chevron.right"
+        switch vm.mode {
+        case .subscription: return "gauge.with.dots.needle.33percent"
+        case .codeTokens:   return "chevron.left.forwardslash.chevron.right"
+        case .deepseek:     return "yensign.circle"
+        }
     }
 
     private var label: String {
@@ -88,6 +108,17 @@ struct CompactPill: View {
             let sel = tokenStore.selection
             let v = tokenStore.snapshot.tokens(for: sel, window: tokenStore.window)
             return "\(selectionName(sel)) \(formatTokens(v))"
+        case .deepseek:
+            guard deepseekStore.hasData else { return "··" }
+            if deepseekStore.pillMode == .balance {
+                return "deepseek \(formatCost(deepseekStore.snapshot.totalBalance))"
+            } else {
+                let snap = deepseekStore.snapshot
+                guard !snap.models.isEmpty else { return "··" }
+                let sel = deepseekStore.selection
+                let v = snap.tokens(for: sel, window: deepseekStore.window)
+                return "\(selectionName(sel)) \(formatTokens(v))"
+            }
         }
     }
 
@@ -97,6 +128,8 @@ struct CompactPill: View {
             return store.hasData ? usageTint(for: store.snapshot.fiveHourPercent) : .white.opacity(0.8)
         case .codeTokens:
             return tokenStore.hasData ? Color(red: 0.45, green: 0.82, blue: 0.95) : .white.opacity(0.8)
+        case .deepseek:
+            return deepseekStore.hasData ? Color(red: 0.27, green: 0.73, blue: 0.36) : .white.opacity(0.8)
         }
     }
 }
@@ -107,19 +140,21 @@ struct ExpandedCard: View {
     @ObservedObject var vm: NotchViewModel
     @ObservedObject var store: UsageStore
     @ObservedObject var tokenStore: TokenUsageStore
+    @ObservedObject var deepseekStore: DeepSeekStore
     let topInset: CGFloat
 
     init(vm: NotchViewModel, topInset: CGFloat) {
         self.vm = vm
         self.store = vm.store
         self.tokenStore = vm.tokenStore
+        self.deepseekStore = vm.deepseekStore
         self.topInset = topInset
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 11) {
             HStack {
-                Text(vm.mode == .subscription ? "Claude 用量" : "Claude Code 用量")
+                Text(titleText)
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(.white)
                 Spacer()
@@ -130,10 +165,10 @@ struct ExpandedCard: View {
                 }
             }
 
-            if vm.mode == .subscription {
-                subscriptionBody
-            } else {
-                tokenBody
+            switch vm.mode {
+            case .subscription: subscriptionBody
+            case .codeTokens:   tokenBody
+            case .deepseek:     deepseekBody
             }
         }
         .padding(.horizontal, 16)
@@ -142,6 +177,16 @@ struct ExpandedCard: View {
         .frame(width: 290, alignment: .leading)
         .background(NotchShape().fill(Color.black))
     }
+
+    private var titleText: String {
+        switch vm.mode {
+        case .subscription: return "Claude 用量"
+        case .codeTokens:   return "Claude Code 用量"
+        case .deepseek:     return "DeepSeek 消费"
+        }
+    }
+
+    private let codeAccent = Color(red: 0.45, green: 0.82, blue: 0.95)
 
     // MARK: subscription quota
 
@@ -205,11 +250,11 @@ struct ExpandedCard: View {
             Rectangle().fill(.white.opacity(0.1)).frame(height: 1).padding(.vertical, 1)
             VStack(spacing: 3) {
                 ModelPickRow(name: "全部", value: win == .today ? snap.totalToday : snap.totalBlock,
-                             isSelected: sel == .all) { tokenStore.select(.all) }
+                             isSelected: sel == .all, accent: codeAccent) { tokenStore.select(.all) }
                 ForEach(snap.models.prefix(5), id: \.model) { m in
                     ModelPickRow(name: shortModelName(m.model),
                                  value: win == .today ? m.todayTokens : m.blockTokens,
-                                 isSelected: sel == .model(m.model)) { tokenStore.select(.model(m.model)) }
+                                 isSelected: sel == .model(m.model), accent: codeAccent) { tokenStore.select(.model(m.model)) }
                 }
             }
         }
@@ -229,12 +274,95 @@ struct ExpandedCard: View {
         }
     }
 
+    // MARK: DeepSeek
+
+    @ViewBuilder private var deepseekBody: some View {
+        let snap = deepseekStore.snapshot
+        let sel = deepseekStore.selection
+        let win = deepseekStore.window
+        let accent = Color(red: 0.27, green: 0.73, blue: 0.36)
+
+        // Pill display toggle: 余额 / 用量
+        HStack {
+            Text("刘海显示")
+                .font(.system(size: 12))
+                .foregroundStyle(.white.opacity(0.85))
+            Spacer()
+            PillModeToggle(mode: deepseekStore.pillMode) { deepseekStore.togglePillMode() }
+        }
+
+        Rectangle().fill(.white.opacity(0.1)).frame(height: 1).padding(.vertical, 1)
+
+        // Balance section
+        BalanceRow(title: "总余额", value: formatCost(snap.totalBalance), accent: accent)
+        BalanceRow(title: "赠送余额", value: formatCost(snap.grantedBalance), accent: accent)
+        BalanceRow(title: "充值余额", value: formatCost(snap.toppedUpBalance), accent: accent)
+
+        // Token usage section
+        if !snap.models.isEmpty {
+            Rectangle().fill(.white.opacity(0.1)).frame(height: 1).padding(.vertical, 1)
+
+            HStack {
+                Text(selectionName(sel))
+                    .font(.system(size: 12))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .lineLimit(1)
+                Spacer()
+                WindowToggle(window: win) { deepseekStore.selectWindow($0) }
+            }
+
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Text(deepseekStore.hasData ? formatTokens(snap.tokens(for: sel, window: win)) : "··")
+                    .font(.system(size: 21, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(.white)
+                Text(win == .today ? "今日" : "5 小时块")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.white.opacity(0.5))
+                Spacer()
+            }
+            if win == .block, let r = snap.blockResetAt {
+                Text("重置于 \(resetString(r))")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.white.opacity(0.45))
+            }
+
+            VStack(spacing: 3) {
+                ModelPickRow(name: "全部", value: win == .today ? snap.totalToday : snap.totalBlock,
+                             isSelected: sel == .all, accent: accent) { deepseekStore.select(.all) }
+                ForEach(snap.models.prefix(5), id: \.model) { m in
+                    ModelPickRow(name: shortModelName(m.model),
+                                 value: win == .today ? m.todayTokens : m.blockTokens,
+                                 isSelected: sel == .model(m.model), accent: accent) { deepseekStore.select(.model(m.model)) }
+                }
+            }
+        }
+
+        deepseekFooter
+    }
+
+    @ViewBuilder private var deepseekFooter: some View {
+        if let err = deepseekStore.lastError {
+            footerText(deepseekErrorHint(err), color: .red.opacity(0.85))
+        } else if !deepseekStore.hasData {
+            footerText("查询中…", color: .white.opacity(0.45))
+        } else {
+            footerText("更新于 \(relativeUpdated(deepseekStore.snapshot.updatedAt))", color: .white.opacity(0.45))
+        }
+    }
+
     private func footerText(_ s: String, color: Color) -> some View {
         Text(s)
             .font(.system(size: 10))
             .foregroundStyle(color)
             .lineLimit(2)
     }
+}
+
+private func deepseekErrorHint(_ raw: String) -> String {
+    if raw.contains("DeepSeek API Key") || raw.contains("API Key") { return "未找到 API Key\n请创建 ~/.deepseek/config.json 或设置环境变量" }
+    if raw.contains("HTTP 401") || raw.contains("HTTP 403") { return "API Key 无效或已过期" }
+    return "更新失败（点刷新重试）"
 }
 
 private func errorHint(_ raw: String) -> String {
@@ -255,7 +383,7 @@ private struct ModeToggleButton: View {
                 .foregroundStyle(.white.opacity(0.85))
         }
         .buttonStyle(.plain)
-        .help(vm.mode == .subscription ? "切换到 Claude Code 用量" : "切换到订阅配额")
+        .help(modeHelp(vm.mode))
     }
 }
 
@@ -295,9 +423,8 @@ private struct ModelPickRow: View {
     let name: String
     let value: Int
     let isSelected: Bool
+    let accent: Color
     let action: () -> Void
-
-    private let accent = Color(red: 0.45, green: 0.82, blue: 0.95)
 
     var body: some View {
         Button(action: action) {
@@ -420,6 +547,53 @@ private struct TokenRow: View {
     }
 }
 
+private struct BalanceRow: View {
+    let title: String
+    let value: String
+    let accent: Color
+
+    var body: some View {
+        HStack {
+            Text(title)
+                .font(.system(size: 12))
+                .foregroundStyle(.white.opacity(0.85))
+            Spacer()
+            Text(value)
+                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(accent)
+        }
+    }
+}
+
+private struct PillModeToggle: View {
+    let mode: PillDisplayMode
+    let onSelect: () -> Void
+    private let accent = Color(red: 0.27, green: 0.73, blue: 0.36)
+
+    var body: some View {
+        HStack(spacing: 2) {
+            seg("余额", PillDisplayMode.balance)
+            seg("用量", PillDisplayMode.tokens)
+        }
+        .padding(2)
+        .background(Capsule().fill(.white.opacity(0.08)))
+    }
+
+    private func seg(_ title: String, _ m: PillDisplayMode) -> some View {
+        let on = mode == m
+        return Button(action: { onSelect() }) {
+            Text(title)
+                .font(.system(size: 10, weight: on ? .semibold : .regular))
+                .foregroundStyle(on ? .black : .white.opacity(0.7))
+                .padding(.horizontal, 9)
+                .padding(.vertical, 2)
+                .background(Capsule().fill(on ? accent : .clear))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
 private struct ProgressBar: View {
     let fraction: Double
     let tint: Color
@@ -436,6 +610,18 @@ private struct ProgressBar: View {
 }
 
 // MARK: - Helpers
+
+func formatCost(_ cost: Double) -> String {
+    String(format: "¥%.2f", cost)
+}
+
+private func modeHelp(_ mode: StatsMode) -> String {
+    switch mode {
+    case .subscription: return "切换到 Claude Code 用量"
+    case .codeTokens:   return "切换到 DeepSeek 消费"
+    case .deepseek:     return "切换到订阅配额"
+    }
+}
 
 func usageTint(for percent: Double) -> Color {
     switch percent {
