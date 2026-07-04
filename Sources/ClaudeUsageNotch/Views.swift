@@ -245,8 +245,11 @@ struct ExpandedCard: View {
             footerText(codexErrorHint(err), color: .red.opacity(0.85))
         } else if !codexStore.hasData {
             footerText("加载中…", color: .white.opacity(0.45))
+        } else if let dataAt = codexStore.snapshot.dataAt {
+            // The number only moves when Codex runs — show how old this snapshot is.
+            footerText("已用量 · Codex 数据 \(relativeUpdated(dataAt))", color: .white.opacity(0.45))
         } else {
-            footerText("已用量 · 更新于 \(relativeUpdated(codexStore.snapshot.updatedAt))", color: .white.opacity(0.45))
+            footerText("已用量（Codex 本地快照）", color: .white.opacity(0.45))
         }
     }
 

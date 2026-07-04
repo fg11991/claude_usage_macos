@@ -10,11 +10,12 @@ struct CodexSnapshot: Equatable {
     var weeklyPercent: Double        // 0...100 (secondary window, 10080 min)
     var fiveHourResetAt: Date?
     var weeklyResetAt: Date?
-    var updatedAt: Date
+    var dataAt: Date?                 // when Codex actually wrote this snapshot
+    var updatedAt: Date              // when we last read the files
 
     static let empty = CodexSnapshot(
         fiveHourPercent: 0, weeklyPercent: 0,
-        fiveHourResetAt: nil, weeklyResetAt: nil, updatedAt: .distantPast
+        fiveHourResetAt: nil, weeklyResetAt: nil, dataAt: nil, updatedAt: .distantPast
     )
 }
 
@@ -79,34 +80,38 @@ final class CodexStore: ObservableObject {
 
         // The newest rollout that carries a rate_limits line has the freshest numbers.
         for f in files.prefix(20) {
-            if let rl = lastRateLimits(in: f.url) { return snapshot(from: rl) }
+            if let (rl, ts) = lastRateLimits(in: f.url) { return snapshot(from: rl, tsString: ts) }
         }
         throw CodexError.noRateLimits
     }
 
-    nonisolated private static func lastRateLimits(in url: URL) -> RateLimits? {
+    nonisolated private static func lastRateLimits(in url: URL) -> (RateLimits, String?)? {
         guard let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
         let dec = JSONDecoder()
-        var found: RateLimits?
+        var found: (RateLimits, String?)?
         for line in text.split(separator: "\n", omittingEmptySubsequences: true) {
             guard line.contains("\"rate_limits\""), line.contains("used_percent") else { continue }
             if let d = line.data(using: .utf8),
                let row = try? dec.decode(RolloutLine.self, from: d),
                let rl = row.payload?.rate_limits {
-                found = rl   // keep the last one
+                found = (rl, row.timestamp)   // keep the last one
             }
         }
         return found
     }
 
-    nonisolated private static func snapshot(from rl: RateLimits) -> CodexSnapshot {
+    nonisolated private static func snapshot(from rl: RateLimits, tsString: String?) -> CodexSnapshot {
         func pct(_ w: Window?) -> Double { w?.used_percent ?? 0 }
         func reset(_ w: Window?) -> Date? { w?.resets_at.map { Date(timeIntervalSince1970: $0) } }
+        let iso = ISO8601DateFormatter(); iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let isoPlain = ISO8601DateFormatter(); isoPlain.formatOptions = [.withInternetDateTime]
+        let dataAt = tsString.flatMap { iso.date(from: $0) ?? isoPlain.date(from: $0) }
         return CodexSnapshot(
             fiveHourPercent: pct(rl.primary),
             weeklyPercent: pct(rl.secondary),
             fiveHourResetAt: reset(rl.primary),
             weeklyResetAt: reset(rl.secondary),
+            dataAt: dataAt,
             updatedAt: Date()
         )
     }
@@ -114,6 +119,7 @@ final class CodexStore: ObservableObject {
     // MARK: - Wire models
 
     private struct RolloutLine: Decodable {
+        let timestamp: String?
         let payload: Payload?
         struct Payload: Decodable {
             let type: String?
