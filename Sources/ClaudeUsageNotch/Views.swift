@@ -62,6 +62,7 @@ struct CompactPill: View {
     @ObservedObject var vm: NotchViewModel
     @ObservedObject var store: UsageStore
     @ObservedObject var tokenStore: TokenUsageStore
+    @ObservedObject var codexStore: CodexStore
     @ObservedObject var deepseekStore: DeepSeekStore
     let topInset: CGFloat
 
@@ -69,6 +70,7 @@ struct CompactPill: View {
         self.vm = vm
         self.store = vm.store
         self.tokenStore = vm.tokenStore
+        self.codexStore = vm.codexStore
         self.deepseekStore = vm.deepseekStore
         self.topInset = topInset
     }
@@ -95,6 +97,7 @@ struct CompactPill: View {
         switch vm.mode {
         case .subscription: return "gauge.with.dots.needle.33percent"
         case .codeTokens:   return "chevron.left.forwardslash.chevron.right"
+        case .codex:        return "curlybraces"
         case .deepseek:     return "yensign.circle"
         }
     }
@@ -108,6 +111,8 @@ struct CompactPill: View {
             let sel = tokenStore.selection
             let v = tokenStore.snapshot.tokens(for: sel, window: tokenStore.window)
             return "\(selectionName(sel)) \(formatTokens(v))"
+        case .codex:
+            return codexStore.hasData ? "\(Int(codexStore.snapshot.fiveHourPercent.rounded()))%" : "··"
         case .deepseek:
             guard deepseekStore.hasData else { return "··" }
             if deepseekStore.pillMode == .balance {
@@ -128,6 +133,8 @@ struct CompactPill: View {
             return store.hasData ? usageTint(for: store.snapshot.fiveHourPercent) : .white.opacity(0.8)
         case .codeTokens:
             return tokenStore.hasData ? Color(red: 0.45, green: 0.82, blue: 0.95) : .white.opacity(0.8)
+        case .codex:
+            return codexStore.hasData ? usageTint(for: codexStore.snapshot.fiveHourPercent) : .white.opacity(0.8)
         case .deepseek:
             return deepseekStore.hasData ? Color(red: 0.27, green: 0.73, blue: 0.36) : .white.opacity(0.8)
         }
@@ -140,6 +147,7 @@ struct ExpandedCard: View {
     @ObservedObject var vm: NotchViewModel
     @ObservedObject var store: UsageStore
     @ObservedObject var tokenStore: TokenUsageStore
+    @ObservedObject var codexStore: CodexStore
     @ObservedObject var deepseekStore: DeepSeekStore
     let topInset: CGFloat
 
@@ -147,6 +155,7 @@ struct ExpandedCard: View {
         self.vm = vm
         self.store = vm.store
         self.tokenStore = vm.tokenStore
+        self.codexStore = vm.codexStore
         self.deepseekStore = vm.deepseekStore
         self.topInset = topInset
     }
@@ -159,16 +168,24 @@ struct ExpandedCard: View {
                     .foregroundStyle(.white)
                 Spacer()
                 HStack(spacing: 13) {
-                    ModeToggleButton(vm: vm)
-                    RefreshButton(isRefreshing: vm.activeIsRefreshing) { vm.refreshActive() }
+                    SettingsButton(isOn: vm.showingSettings) { vm.showingSettings.toggle() }
+                    if !vm.showingSettings {
+                        ModeToggleButton(vm: vm)
+                        RefreshButton(isRefreshing: vm.activeIsRefreshing) { vm.refreshActive() }
+                    }
                     QuitButton()
                 }
             }
 
-            switch vm.mode {
-            case .subscription: subscriptionBody
-            case .codeTokens:   tokenBody
-            case .deepseek:     deepseekBody
+            if vm.showingSettings {
+                settingsBody
+            } else {
+                switch vm.mode {
+                case .subscription: subscriptionBody
+                case .codeTokens:   tokenBody
+                case .codex:        codexBody
+                case .deepseek:     deepseekBody
+                }
             }
         }
         .padding(.horizontal, 16)
@@ -179,11 +196,8 @@ struct ExpandedCard: View {
     }
 
     private var titleText: String {
-        switch vm.mode {
-        case .subscription: return "Claude 用量"
-        case .codeTokens:   return "Claude Code 用量"
-        case .deepseek:     return "DeepSeek 消费"
-        }
+        if vm.showingSettings { return "选择监测模式" }
+        return modeName(vm.mode)
     }
 
     private let codeAccent = Color(red: 0.45, green: 0.82, blue: 0.95)
@@ -210,6 +224,46 @@ struct ExpandedCard: View {
         } else {
             footerText("更新于 \(relativeUpdated(store.snapshot.updatedAt))", color: .white.opacity(0.45))
         }
+    }
+
+    // MARK: Codex plan usage (used-style, mirrors subscription)
+
+    @ViewBuilder private var codexBody: some View {
+        UsageRow(title: "5 小时会话",
+                 percent: codexStore.snapshot.fiveHourPercent,
+                 resetAt: codexStore.snapshot.fiveHourResetAt,
+                 hasData: codexStore.hasData)
+        UsageRow(title: "本周",
+                 percent: codexStore.snapshot.weeklyPercent,
+                 resetAt: codexStore.snapshot.weeklyResetAt,
+                 hasData: codexStore.hasData)
+        codexFooter
+    }
+
+    @ViewBuilder private var codexFooter: some View {
+        if let err = codexStore.lastError {
+            footerText(codexErrorHint(err), color: .red.opacity(0.85))
+        } else if !codexStore.hasData {
+            footerText("加载中…", color: .white.opacity(0.45))
+        } else {
+            footerText("已用量 · 更新于 \(relativeUpdated(codexStore.snapshot.updatedAt))", color: .white.opacity(0.45))
+        }
+    }
+
+    // MARK: Settings — pick which modes participate in the cycle
+
+    @ViewBuilder private var settingsBody: some View {
+        Text("勾选要在刘海循环切换的模式")
+            .font(.system(size: 10))
+            .foregroundStyle(.white.opacity(0.5))
+        VStack(spacing: 4) {
+            ForEach(StatsMode.allCases, id: \.self) { m in
+                ModeCheckRow(title: modeName(m),
+                             isOn: vm.isEnabled(m),
+                             isCurrent: vm.mode == m) { vm.setEnabled(m, $0) }
+            }
+        }
+        footerText("至少保留一个模式", color: .white.opacity(0.4))
     }
 
     // MARK: Claude Code tokens
@@ -418,6 +472,52 @@ private struct QuitButton: View {
     }
 }
 
+private struct SettingsButton: View {
+    let isOn: Bool
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: isOn ? "chevron.backward" : "slider.horizontal.3")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(isOn ? Color(red: 0.45, green: 0.82, blue: 0.95) : .white.opacity(0.85))
+        }
+        .buttonStyle(.plain)
+        .help("选择监测模式")
+    }
+}
+
+/// A checkbox row in the settings view: enable/disable a mode in the cycle.
+private struct ModeCheckRow: View {
+    let title: String
+    let isOn: Bool
+    let isCurrent: Bool
+    let onToggle: (Bool) -> Void
+
+    private let accent = Color(red: 0.45, green: 0.82, blue: 0.95)
+
+    var body: some View {
+        Button(action: { onToggle(!isOn) }) {
+            HStack(spacing: 8) {
+                Image(systemName: isOn ? "checkmark.square.fill" : "square")
+                    .font(.system(size: 13))
+                    .foregroundStyle(isOn ? accent : .white.opacity(0.35))
+                Text(title)
+                    .font(.system(size: 12, weight: isCurrent ? .semibold : .regular))
+                    .foregroundStyle(.white.opacity(isOn ? 0.95 : 0.6))
+                    .lineLimit(1)
+                Spacer()
+                if isCurrent {
+                    Text("当前")
+                        .font(.system(size: 9))
+                        .foregroundStyle(accent)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
 /// A selectable model row in token mode. Tap to focus that model (or "全部").
 private struct ModelPickRow: View {
     let name: String
@@ -615,12 +715,22 @@ func formatCost(_ cost: Double) -> String {
     String(format: "¥%.2f", cost)
 }
 
-private func modeHelp(_ mode: StatsMode) -> String {
+private func modeHelp(_ mode: StatsMode) -> String { "切换统计模式" }
+
+/// Display name for a stats mode (titles + settings rows).
+func modeName(_ mode: StatsMode) -> String {
     switch mode {
-    case .subscription: return "切换到 Claude Code 用量"
-    case .codeTokens:   return "切换到 DeepSeek 消费"
-    case .deepseek:     return "切换到订阅配额"
+    case .subscription: return "Claude 用量"
+    case .codeTokens:   return "Claude Code 用量"
+    case .codex:        return "Codex 用量"
+    case .deepseek:     return "DeepSeek 消费"
     }
+}
+
+func codexErrorHint(_ raw: String) -> String {
+    if raw.contains("notFound") { return "未找到 Codex 记录（Codex 未安装或未使用过）" }
+    if raw.contains("noRateLimits") { return "Codex 暂无用量数据（先在 Codex 里跑一次）" }
+    return "读取 Codex 用量失败（点刷新重试）"
 }
 
 func usageTint(for percent: Double) -> Color {

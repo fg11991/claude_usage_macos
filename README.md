@@ -5,7 +5,8 @@
 A tiny macOS menu-bar/notch app that shows your **Claude usage** right in the MacBook
 notch — so you don't have to open Settings → Usage every time.
 
-It has **three modes**, switched with a ⇄ button in the card:
+It has **four modes**. A **⚙ settings** button lets you choose which ones are active,
+and a ⇄ button cycles through just those:
 
 1. **Subscription quota** (default) — your Claude **plan** usage: 5-hour session % +
    weekly %, from the same endpoint the Claude **desktop app** uses.
@@ -13,24 +14,30 @@ It has **three modes**, switched with a ⇄ button in the card:
    from `~/.claude/projects/**/*.jsonl` (no credentials, no network). Pick a **model**
    in the card (e.g. `glm-5`, `opus-4-8`, or **all**) and a **time window** (**today** or
    the current **5-hour** block); the pill then shows that model's tokens, like `glm-5 116k`.
-3. **DeepSeek** — your DeepSeek API **balance** (live, in RMB) and per-model **token
+3. **Codex** — your Codex **plan** usage: 5-hour % + weekly %, read from Codex's local
+   rollout files (`~/.codex/sessions/**/rollout-*.jsonl`, no credentials, no network).
+   Codex's own TUI shows this as *remaining*, but the files store `used_percent`, so it's
+   displayed **used-style** to match Claude (green/yellow/red + reset times).
+4. **DeepSeek** — your DeepSeek API **balance** (live, in RMB) and per-model **token
    usage** from local transcripts. The pill defaults to showing your current balance
    (`deepseek ¥46.43`); you can toggle it to show token counts instead. Balance comes
    from `GET /user/balance`, tokens are scanned from `~/.claude/projects/**/*.jsonl`
    (filtered to DeepSeek models: `deepseek-v4-pro`, etc.). No pricing/currency
    computation — just the real balance from DeepSeek's API and raw token counts.
 
-Why three modes? The plan quota only exists if you're signed into a Claude subscription.
-Claude Code can also run against a proxy or an API key, where there is **no**
-subscription quota — but it still logs every message's token count locally, so the
-token mode works regardless of backend (similar to the `ccusage` tool). The DeepSeek
-mode is for users who run DeepSeek models through Claude Code and want to keep an
-eye on their API balance without opening platform.deepseek.com.
+Why four modes? The Claude/Codex plan quotas only exist if you're signed into those
+subscriptions. Claude Code can also run against a proxy or an API key, where there is
+**no** subscription quota — but it still logs every message's token count locally, so
+the token mode works regardless of backend (similar to the `ccusage` tool). The DeepSeek
+mode is for users who run DeepSeek models through Claude Code and want to keep an eye on
+their API balance without opening platform.deepseek.com. You can enable only the modes
+you actually use via the ⚙ settings button — the ⇄ toggle then cycles through only those.
 
 - **Compact**: a small pill to the left of the notch shows the current mode's headline
-  number (`74%` in quota mode, `glm-5 116k` in token mode, `deepseek ¥46.43` in DeepSeek mode).
-- **Hover**: it expands into a card with the details, a **⇄ mode toggle**, a **refresh**
-  button, and a **✕ quit** button.
+  number (`74%` in quota mode, `glm-5 116k` in token mode, `3%` in Codex mode,
+  `deepseek ¥46.43` in DeepSeek mode).
+- **Hover**: it expands into a card with the details, a **⚙ settings** button, a **⇄ mode
+  toggle**, a **refresh** button, and a **✕ quit** button.
 - **Move away**: it collapses back to the pill.
 
 Data is live (auto-refresh every 60s). Quota mode reuses the desktop app's session;
@@ -81,6 +88,19 @@ against a third-party proxy or a direct API key, where no plan quota exists.
 > Note: Claude Code's `~/.claude/telemetry/1p_failed_events.*.json` files are just
 > failed-to-upload internal events — they carry **no** token or cost data, so they
 > aren't used.
+
+### Codex mode
+
+No credentials and no network. Codex appends a `token_count` event to each rollout file
+(`~/.codex/sessions/**/rollout-*.jsonl`) whose `rate_limits` block carries two windows:
+
+- `primary` — `window_minutes: 300` (5-hour), with `used_percent` and `resets_at`
+- `secondary` — `window_minutes: 10080` (weekly)
+
+Rate limits are account-global, so the app reads the **last** `rate_limits` line from the
+**most recently written** rollout. The files record `used_percent` directly (even though
+Codex's TUI phrases it as "remaining"), so it's shown used-style — the exact same
+`UsageRow` UI as the Claude subscription mode.
 
 ### DeepSeek mode
 
@@ -185,7 +205,10 @@ iconutil -c icns Resources/AppIcon.iconset -o Resources/AppIcon.icns
 
 - **Open**: double-click `ClaudeUsageNotch.app`. It starts in **subscription quota** mode.
 - **See details**: hover the pill.
-- **Switch mode**: the ⇄ button cycles through subscription quota → Claude Code tokens → DeepSeek.
+- **Choose which modes are active**: the **⚙ settings** button opens a checklist of the four
+  modes. Tick the ones you want; the ⇄ toggle then cycles through only those (one ticked =
+  no cycling). Your choice is remembered across launches.
+- **Switch mode**: the ⇄ button cycles through the enabled modes.
 - **Pick a model** (token / DeepSeek mode): tap a model in the card list (or **all**); the pill then
   shows that model, e.g. `glm-5 116k` or `deepseek-v4-pro 204k`.
 - **Pick a window** (token / DeepSeek mode): the **今日 / 5 小时** toggle switches between today's
@@ -202,12 +225,13 @@ Package.swift                         SwiftPM manifest (no external deps)
 Sources/ClaudeUsageNotch/
   main.swift / AppDelegate.swift      app entry (LSUIElement background agent)
   NotchController.swift               the notch NSPanel + hover handling + mode state
-  Views.swift                         SwiftUI pill + expanded card (all three modes)
+  Views.swift                         SwiftUI pill + expanded card (all four modes + settings)
   NotchGeometry.swift                 notch size / position helpers
   UsageStore.swift                    subscription state + 60s auto-refresh
   UsageProvider.swift                 org discovery + usage fetch + session cache
   CookieStore.swift                   reads & decrypts the Claude session cookie
   TokenUsageStore.swift               Claude Code token mode (reads ~/.claude transcripts)
+  CodexStore.swift                    Codex mode (reads ~/.codex rollout rate limits)
   DeepSeekStore.swift                 DeepSeek mode (balance API + transcript token scan)
   Log.swift                           ~/Library/Logs/ClaudeUsageNotch.log
 Resources/Info.plist, AppIcon.icns
@@ -230,7 +254,7 @@ scripts/generate_icon.swift           generates the app icon
 一个极小的 macOS 菜单栏/刘海屏小工具，把你的 **Claude 用量**直接显示在 MacBook 刘海旁边
 ——不用每次都点开 设置 → Usage。
 
-它有**三种模式**，用卡片里的 ⇄ 按钮切换：
+它有**四种模式**。用 **⚙ 设置**按钮勾选启用哪几种，⇄ 按钮只在启用的模式间循环切换：
 
 1. **订阅配额**（默认）—— 你的 Claude **套餐**用量：5 小时会话 % + 本周 %，数据来自
    Claude **桌面端**用的同一个接口。
@@ -238,20 +262,25 @@ scripts/generate_icon.swift           generates the app icon
    `~/.claude/projects/**/*.jsonl`（不需要任何密钥、不联网）。可以在卡片里**选模型**
    （如 `glm-5`、`opus-4-8`，或**全部**）以及**时间窗口**（**今日** 或当前 **5 小时**块），
    刘海上就显示该模型对应的 token，比如 `glm-5 116k`。
-3. **DeepSeek** —— DeepSeek API **余额**（实时人民币）和按模型的 **token 用量**。
+3. **Codex** —— 你的 Codex **套餐**用量：5 小时 % + 本周 %，读自 Codex 本地 rollout 文件
+   （`~/.codex/sessions/**/rollout-*.jsonl`，不需要密钥、不联网）。Codex 自己的界面显示的是
+   *剩余*用量，但文件里存的是 `used_percent`，所以这里统一成 Claude 的**已用量**风格显示
+   （绿/黄/红 + 重置时间）。
+4. **DeepSeek** —— DeepSeek API **余额**（实时人民币）和按模型的 **token 用量**。
    刘海默认显示余额（`deepseek ¥46.43`），可切换为显示 token 数。余额来自
    `GET /user/balance` 接口，token 从 `~/.claude/projects/**/*.jsonl` 扫描
    （筛选含 "deepseek" 的模型，如 `deepseek-v4-pro`）。不自己做金额换算——
    只展示 DeepSeek API 返回的真实余额和本地原始 token 数。
 
-为什么要三种模式？只有登录了 Claude 订阅才有"套餐配额"。而 Claude Code 还可能走代理或
-自带 API key，这种情况下**根本没有订阅配额**——但它仍会把每条消息的 token 记在本地，所以
-token 模式不管后端是什么都能用（思路和 `ccusage` 一样）。DeepSeek 模式面向通过
-Claude Code 使用 DeepSeek 模型的用户，不用每次都打开 platform.deepseek.com 看余额。
+为什么要四种模式？只有登录了 Claude / Codex 订阅才有对应的"套餐配额"。而 Claude Code 还可能
+走代理或自带 API key，这种情况下**根本没有订阅配额**——但它仍会把每条消息的 token 记在本地，
+所以 token 模式不管后端是什么都能用（思路和 `ccusage` 一样）。DeepSeek 模式面向通过
+Claude Code 使用 DeepSeek 模型的用户，不用每次都打开 platform.deepseek.com 看余额。你可以用
+⚙ 设置按钮只启用自己实际在用的模式，⇄ 就只在这几种之间循环。
 
 - **常态**：刘海左侧一个小药丸，显示当前模式的主数字（配额模式 `74%`，token 模式
-  `glm-5 116k`，DeepSeek 模式 `deepseek ¥46.43`）。
-- **悬停**：展开成卡片，含详情、**⇄ 模式切换**、**刷新**、**✕ 退出**。
+  `glm-5 116k`，Codex 模式 `3%`，DeepSeek 模式 `deepseek ¥46.43`）。
+- **悬停**：展开成卡片，含详情、**⚙ 设置**、**⇄ 模式切换**、**刷新**、**✕ 退出**。
 - **移开**：收回成药丸。
 
 数据是实时的（每 60 秒自动刷新）。配额模式复用桌面端登录态；token 模式只是重新读本地记录；
@@ -295,6 +324,19 @@ DeepSeek 模式调用余额 API + 扫描本地 transcript 中 DeepSeek 模型的
 
 > 注：Claude Code 的 `~/.claude/telemetry/1p_failed_events.*.json` 只是上传失败的内部事件，
 > **不含**任何 token 或费用数据，因此没有使用它。
+
+### Codex 模式
+
+不需要密钥、不联网。Codex 每一轮都会往 rollout 文件
+（`~/.codex/sessions/**/rollout-*.jsonl`）追加一个 `token_count` 事件，其中的 `rate_limits`
+带两个窗口：
+
+- `primary` —— `window_minutes: 300`（5 小时），含 `used_percent` 和 `resets_at`
+- `secondary` —— `window_minutes: 10080`（每周）
+
+用量是账号全局的，所以本工具读取**最近写入**的 rollout 里**最后一条** `rate_limits`。文件里
+直接存的就是 `used_percent`（尽管 Codex 界面把它说成"剩余"），因此以已用量风格显示——
+和 Claude 订阅配额模式用的是同一套 `UsageRow` 界面。
 
 ### DeepSeek 模式
 
@@ -388,7 +430,9 @@ iconutil -c icns Resources/AppIcon.iconset -o Resources/AppIcon.icns
 
 - **打开**：双击 `ClaudeUsageNotch.app`，默认进入**订阅配额**模式。
 - **看详情**：鼠标悬停到药丸上。
-- **切换模式**：⇄ 按钮在 订阅配额 / Claude Code token / DeepSeek 之间循环切换。
+- **选择启用哪些模式**：**⚙ 设置**按钮打开四种模式的勾选列表。勾选你要的，⇄ 就只在这几种之间
+  循环（只勾一个就不循环）。选择会跨启动记住。
+- **切换模式**：⇄ 按钮在已启用的模式之间循环切换。
 - **选模型**（token / DeepSeek 模式）：在卡片列表里点某个模型（或**全部**），药丸随即显示该
   模型，比如 `glm-5 116k` 或 `deepseek-v4-pro 204k`。
 - **选窗口**（token / DeepSeek 模式）：用 **今日 / 5 小时** 切换条在"今日总量"和
@@ -404,12 +448,13 @@ Package.swift                         SwiftPM 清单（无外部依赖）
 Sources/ClaudeUsageNotch/
   main.swift / AppDelegate.swift      程序入口（LSUIElement 后台 agent）
   NotchController.swift               刘海 NSPanel + 悬停处理 + 模式状态
-  Views.swift                         SwiftUI 药丸 + 展开卡片（两种模式）
+  Views.swift                         SwiftUI 药丸 + 展开卡片（四种模式 + 设置）
   NotchGeometry.swift                 刘海尺寸/位置辅助
   UsageStore.swift                    订阅状态 + 60 秒自动刷新
   UsageProvider.swift                 org 发现 + 用量拉取 + 会话缓存
   CookieStore.swift                   读取并解密 Claude 会话 cookie
   TokenUsageStore.swift               Claude Code token 模式（读 ~/.claude 记录）
+  CodexStore.swift                    Codex 模式（读 ~/.codex rollout 用量）
   DeepSeekStore.swift                 DeepSeek 模式（余额 API + transcript token 扫描）
   Log.swift                           ~/Library/Logs/ClaudeUsageNotch.log
 Resources/Info.plist, AppIcon.icns

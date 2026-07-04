@@ -1,10 +1,11 @@
 import AppKit
 import SwiftUI
 
-/// Which statistic the notch is showing.
-enum StatsMode {
+/// Which statistic the notch is showing. `allCases` order = the cycle order.
+enum StatsMode: String, CaseIterable {
     case subscription   // Claude.app plan quota (5h / weekly %) — via the cookie path
     case codeTokens     // Claude Code local token usage — via the transcripts
+    case codex          // Codex plan usage (5h / weekly %) — via rollout files
     case deepseek       // DeepSeek API cost & balance
 }
 
@@ -13,26 +14,60 @@ enum StatsMode {
 final class NotchViewModel: ObservableObject {
     @Published var expanded = false
     @Published var mode: StatsMode = .subscription
+    @Published var showingSettings = false
     @Published var pillWidth: CGFloat = 0  // measured by SwiftUI, used for hover rect
+    /// Which modes are available in the cycle (user-configurable, persisted).
+    @Published private(set) var enabledSet: Set<StatsMode>
+
     let store: UsageStore             // subscription quota
     let tokenStore: TokenUsageStore   // Claude Code tokens
+    let codexStore: CodexStore        // Codex plan usage
     let deepseekStore: DeepSeekStore  // DeepSeek cost & balance
+
+    private static let enabledKey = "enabledModes"
 
     init(store: UsageStore = UsageStore(),
          tokenStore: TokenUsageStore = TokenUsageStore(),
+         codexStore: CodexStore = CodexStore(),
          deepseekStore: DeepSeekStore = DeepSeekStore()) {
         self.store = store
         self.tokenStore = tokenStore
+        self.codexStore = codexStore
         self.deepseekStore = deepseekStore
+        self.enabledSet = Self.loadEnabled()
+        // Land on the first enabled mode.
+        self.mode = StatsMode.allCases.first(where: { enabledSet.contains($0) }) ?? .subscription
     }
 
-    /// Cycle through the three stats modes and refresh whichever is now showing.
-    func toggleMode() {
-        switch mode {
-        case .subscription: mode = .codeTokens
-        case .codeTokens:   mode = .deepseek
-        case .deepseek:     mode = .subscription
+    /// Enabled modes in canonical (cycle) order.
+    var enabledModes: [StatsMode] { StatsMode.allCases.filter { enabledSet.contains($0) } }
+
+    func isEnabled(_ m: StatsMode) -> Bool { enabledSet.contains(m) }
+
+    /// Toggle whether a mode participates in the cycle. Never lets the set go empty.
+    func setEnabled(_ m: StatsMode, _ on: Bool) {
+        if !on && enabledSet.count == 1 && enabledSet.contains(m) { return } // keep at least one
+        if on { enabledSet.insert(m) } else { enabledSet.remove(m) }
+        UserDefaults.standard.set(enabledModes.map(\.rawValue), forKey: Self.enabledKey)
+        if !enabledSet.contains(mode) {
+            mode = enabledModes.first ?? .subscription
+            refreshActive()
         }
+    }
+
+    private static func loadEnabled() -> Set<StatsMode> {
+        if let arr = UserDefaults.standard.array(forKey: enabledKey) as? [String] {
+            let set = Set(arr.compactMap(StatsMode.init(rawValue:)))
+            if !set.isEmpty { return set }
+        }
+        return Set(StatsMode.allCases)
+    }
+
+    /// Advance to the next enabled mode (no-op when only one is enabled).
+    func toggleMode() {
+        let modes = enabledModes
+        guard modes.count > 1, let idx = modes.firstIndex(of: mode) else { return }
+        mode = modes[(idx + 1) % modes.count]
         refreshActive()
     }
 
@@ -40,6 +75,7 @@ final class NotchViewModel: ObservableObject {
         switch mode {
         case .subscription: return store.isRefreshing
         case .codeTokens:   return tokenStore.isRefreshing
+        case .codex:        return codexStore.isRefreshing
         case .deepseek:     return deepseekStore.isRefreshing
         }
     }
@@ -48,6 +84,7 @@ final class NotchViewModel: ObservableObject {
         switch mode {
         case .subscription: store.refresh()
         case .codeTokens:   tokenStore.refresh()
+        case .codex:        codexStore.refresh()
         case .deepseek:     deepseekStore.refresh()
         }
     }
@@ -108,6 +145,7 @@ final class NotchController {
         installMouseMonitors()
         vm.store.start()
         vm.tokenStore.start()
+        vm.codexStore.start()
         vm.deepseekStore.start()
     }
 
@@ -154,6 +192,7 @@ final class NotchController {
     private func setExpanded(_ expanded: Bool) {
         guard vm.expanded != expanded else { return }
         panel?.ignoresMouseEvents = !expanded
+        if !expanded { vm.showingSettings = false }   // leave settings when it collapses
         withAnimation(.spring(response: 0.3, dampingFraction: 0.82)) {
             vm.expanded = expanded
         }
